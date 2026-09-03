@@ -1,0 +1,125 @@
+name: Build and Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version tag (e.g., v1.0.0)"
+        required: true
+        type: string
+env:
+  PLUGIN_ID: hc-discord-plugin
+  BINARY_NAME: hc-discord-plugin
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+      - run: go test -count=1 ./...
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            arch: amd64
+            goos: linux
+            goarch: amd64
+          - platform: linux
+            arch: arm64
+            goos: linux
+            goarch: arm64
+          - platform: darwin
+            arch: amd64
+            goos: darwin
+            goarch: amd64
+          - platform: darwin
+            arch: arm64
+            goos: darwin
+            goarch: arm64
+          - platform: windows
+            arch: amd64
+            goos: windows
+            goarch: amd64
+          - platform: windows
+            arch: arm64
+            goos: windows
+            goarch: arm64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+      - name: Build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: |
+          BIN="${BINARY_NAME}"
+          if [ "$GOOS" = "windows" ]; then BIN="${BINARY_NAME}.exe"; fi
+          go build -trimpath -ldflags="-s -w" -o "$BIN" .
+          ls -lh "$BIN"
+      - name: Zip
+        id: zip
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && github.event.inputs.version || github.ref_name }}"
+          BIN="${BINARY_NAME}"
+          if [ "${{ matrix.goos }}" = "windows" ]; then BIN="${BINARY_NAME}.exe"; fi
+          ZIP_NAME="${PLUGIN_ID}-${TAG}-${{ matrix.platform }}-${{ matrix.arch }}.zip"
+          zip -X "$ZIP_NAME" "$BIN" config.yml
+          echo "zip_name=$ZIP_NAME" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.platform }}-${{ matrix.arch }}
+          path: ${{ steps.zip.outputs.zip_name }}
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Tag
+        id: tag_version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG_NAME="${{ github.event.inputs.version }}"
+          else
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+          fi
+          echo "version=${TAG_NAME#v}" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Flatten and checksum
+        run: |
+          mkdir -p release
+          for f in artifacts/build-*/*.zip; do
+            [ -f "$f" ] && cp "$f" release/
+          done
+          cd release
+          sha256sum *.zip | tee "${{ env.PLUGIN_ID }}-${{ steps.tag_version.outputs.tag }}-checksums.txt"
+          ls -la
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag_version.outputs.tag }}
+          name: Release ${{ steps.tag_version.outputs.tag }}
+          body: |
+            Discord Notifications ${{ steps.tag_version.outputs.tag }}
+
+            Each zip contains the plugin binary and config.yml at the archive root.
+
+            Install via Engine super-admin marketplace or:
+            ```
+            apito plugin add hc-discord-plugin
+            ```
+          files: release/*
+          draft: false
+          prerelease: false

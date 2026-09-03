@@ -1,0 +1,6 @@
+hc-discord-plugin
+hc-discord-plugin.exe
+*.zip
+*.test
+*.out
+.DS_Store

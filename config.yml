@@ -1,0 +1,31 @@
+# Discord Notifications
+plugin:
+  id: "hc-discord-plugin"
+  language: "go"
+  title: "Discord Notifications"
+  icon: ""
+  description: "Send order, signup, error, or publish events to Discord."
+  capabilities:
+    - project.graphql
+    - project.rest
+    - console.settings
+    - system.events
+  role: ""
+  enable: true
+  debug: false
+  version: "0.0.1"
+  author: "Apito"
+  repository_url: "https://github.com/apito-io/hc-discord-plugin"
+  branch: ""
+  binary_path: "hc-discord-plugin"
+  handshake_config:
+    protocol_version: 1
+    magic_cookie_key: "APITO_PLUGIN"
+    magic_cookie_value: "apito_plugin_magic_cookie_v1"
+  env_vars:
+    - key: "DISCORD_WEBHOOK_URL"
+      value: ""
+    - key: "DISCORD_EVENTS"
+      value: "order,signup,error,publish"
+    - key: "DISCORD_MODELS"
+      value: "order,orders,invoice"
