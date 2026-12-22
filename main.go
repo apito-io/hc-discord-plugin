@@ -12,7 +12,7 @@ import (
 )
 
 func main() {
-	plugin := sdk.Init("hc-discord-plugin", "0.0.1", "")
+	plugin := sdk.Init("hc-discord-plugin", "0.1.0", "")
 
 	plugin.RegisterMutation("sendDiscordMessage",
 		sdk.FieldWithArgs("String", "Send a Discord webhook message", map[string]interface{}{
@@ -33,7 +33,8 @@ func main() {
 		testRESTHandler,
 	)
 
-	plugin.RegisterFunction("event_sink", eventSink)
+	// Engine events (contributions.events in config.yml).
+	plugin.OnEvent(onEvent)
 
 	plugin.Serve()
 }
@@ -61,33 +62,27 @@ func testRESTHandler(ctx context.Context, args map[string]interface{}) (interfac
 	if msg == "" {
 		msg = "Apito Discord plugin test"
 	}
-	if err := postDiscord(url, discordEmbed("publish", map[string]interface{}{"message": msg})); err != nil {
+	if err := postDiscord(url, discordEmbed(sdk.Event{Type: "test.ping", Data: map[string]interface{}{"message": msg}})); err != nil {
 		return map[string]interface{}{"ok": false, "error": err.Error()}, nil
 	}
 	return map[string]interface{}{"ok": true}, nil
 }
 
-func eventSink(ctx context.Context, args map[string]interface{}) (interface{}, error) {
-	env := envFromArgs(args)
+// onEvent posts one engine event. An error makes the engine try again later, so a Discord outage
+// does not lose events; a missing webhook or a filtered event is not an error.
+func onEvent(ctx context.Context, evt sdk.Event) error {
+	env := sdk.EnvFromContext(ctx)
 	url := env["DISCORD_WEBHOOK_URL"]
 	if url == "" {
-		return map[string]interface{}{"ok": false, "skipped": "no webhook"}, nil
-	}
-	event := eventFromArgs(args)
-	if !eventAllowed(env["DISCORD_EVENTS"], event) {
-		return map[string]interface{}{"ok": true, "skipped": "event filtered"}, nil
-	}
-	payload := payloadFromArgs(args)
-	if event == "order" || event == "publish" {
-		model, _ := payload["model"].(string)
-		if model != "" && !modelAllowed(env["DISCORD_MODELS"], model) && event == "order" {
-			return map[string]interface{}{"ok": true, "skipped": "model filtered"}, nil
+		if evt.IsTest() {
+			return fmt.Errorf("DISCORD_WEBHOOK_URL is not set")
 		}
+		return nil
 	}
-	if err := postDiscord(url, discordEmbed(event, payload)); err != nil {
-		return map[string]interface{}{"ok": false, "error": err.Error()}, nil
+	if !evt.IsTest() && !eventAllowed(env["DISCORD_EVENTS"], env["DISCORD_MODELS"], evt) {
+		return nil
 	}
-	return map[string]interface{}{"ok": true}, nil
+	return postDiscord(url, discordEmbed(evt))
 }
 
 func postDiscord(webhookURL string, body map[string]interface{}) error {
